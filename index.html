@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>NOËL · 粉色星尘</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:black;color:#fff2fa;font:13px system-ui,"Microsoft Yahei",sans-serif;user-select:none;overflow:hidden}canvas{position:fixed;inset:0;touch-action:none;cursor:grab}canvas:active{cursor:grabbing}
+header,aside,nav,button{display:flex;align-items:center}
+header{position:fixed;inset:clamp(12px,4vh,40px) 3vw auto;pointer-events:none}
+aside{margin-left:auto;gap:5px;position:relative}
+nav{position:absolute;right:0;top:calc(100% + 7px);flex-direction:column;gap:min(1vh,9px)}
+button{padding:0;background:none;border:none;pointer-events:auto;justify-content:center;width:clamp(36px,5vw,46px);height:min(46px,15vh);cursor:pointer;color:#ffc2dc;transition:.2s}
+button[hidden]{display:none}button[aria-pressed=false]{color:#967a8b}
+svg{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:1.55;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 0 6px #f04991aa)}
+#logo{width:31px;height:31px}#snow svg{width:26px;height:26px}
+button:hover,button:focus-visible{color:#fff;transform:scale(1.12)}
+button:active{transform:scale(.9)}
+@media(max-width:540px){svg{width:20px;height:20px}#logo{width:26px;height:26px}nav{gap:0}button{height:min(40px,15vh)}}
+</style>
+<canvas aria-label="粉色粒子圣诞树，拖动旋转，点击产生星光波纹"></canvas>
+<header><button id="replay" style="border:none;background:none;backdrop-filter:none;padding:0" title="重播开场" aria-label="重播开场"><svg viewBox="0 0 32 32" id="logo"></svg></button><aside>
+<button id="sound" title="开启或关闭音乐" aria-label="音乐" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/></svg></button>
+<button id="full" title="切换全屏" aria-label="全屏"><svg viewBox="0 0 24 24"><path d="M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5"/></svg></button>
+<nav>
+<button id="gather" title="星尘聚合" aria-label="星尘聚合"><svg viewBox="0 0 24 24"><path d="M10 2Q10 11 2 12Q10 12 10 22Q11 12 19 12Q10 11 10 2ZM19 2v6m-3-3h6"/></svg></button>
+<button id="spin" title="自转" aria-label="自转" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6"/></svg></button>
+<button id="snow" title="飘雪" aria-label="飘雪" aria-pressed="true"><svg viewBox="0 0 32 32"></svg></button>
+<button id="reset" aria-label="重置视角" title="重置视角"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3"/></svg></button>
+</nav></aside></header>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), canvas=document.querySelector('canvas'),c=canvas.getContext('2d',{alpha:false});
+$('logo').innerHTML=$('snow').firstChild.innerHTML=Array.from({length:6},(_,i)=>'<path transform="rotate('+60*i+' 16 16)" d="M16 16V1m-4 4 4 4 4-4"/>').join('');
+const {sin,cos,random:R,PI,pow,min,max,exp}=Math,TAU=PI*2,rand=()=>R()-.5,noise=()=>rand()+rand()+rand(),clamp=(x,a,b)=>max(a,min(b,x));
+let W,H,S,X,Y,scale;
+function size(){
+ W=innerWidth;H=innerHeight;scale=min(devicePixelRatio,2);canvas.width=W*scale;canvas.height=H*scale;canvas.style.width=W+'px';canvas.style.height=H+'px';c.setTransform(scale,0,0,scale,0,0);
+ S=min(W*.98,H*.655,(H-112)*.765);X=W/2;Y=H*.485;
+}
+onresize=size;size();
+function sprite(color,flare=false){
+ let b=document.createElement('canvas');b.width=b.height=128;let g=b.getContext('2d');g.translate(64,64);
+ function spot(x,y){
+ g.save();g.scale(x,y);let a=g.createRadialGradient(0,0,0,0,0,64);
+ for(let [r,k] of [[0,'ff'],[.1,'fa'],[.18,'88'],[.33,'35'],[.6,'10'],[1,'00']])a.addColorStop(r,color+k);
+ g.fillStyle=a;g.fillRect(-64,-64,128,128);g.restore()}
+ spot(1,1);if(flare){g.globalCompositeOperation='lighter';for(let j=0;j<4;j++){spot(1,.036);g.rotate(PI/4);g.scale(.9,.9)}}return b;
+}
+const tex=['#ff619f','#ff95c2','#ffc1dc','#fff0f7','#bd55ff'].map(x=>sprite(x));tex.push(sprite('#ffe6f6',true),sprite('#ff81b5',true));
+function dot(x,y,d,k,a){if(a<.013)return;c.globalAlpha=min(1,a);c.drawImage(tex[k],x-d/2,y-d/2,d,d)}
+let pts=[];
+function add(r,a,y,d,k,l){
+ let u=R()*TAU,v=rand()*2,b=(.36+R()*.84)*Math.sqrt(1-v*v);
+ pts.push({x:r*cos(a),z:r*sin(a),y,d,k,l,p:R()*TAU,dx:b*cos(u),dy:v*.82,dz:b*sin(u)})}
+// Layered sprays of needles
+for(let j=0;j<10;j++){
+ let h=.09+j*.097,r=.037+j*.031;
+ for(let n=0;n<25+j*9;n++){
+ let a=n*2.4+j,rr=r*(.86+.18*R()),t=h+rand()*.053;
+ for(let i=0;i<18;i++){
+ let f=pow(R(),.6),q=R();
+ add(rr*f+noise()*.009,a+noise()*.13,t-.163*(1-f)-.028*f**5+noise()*.024-.45,3+R()**3*10,q<.48?0:q<.77?1:q<.95?2:3,.34+R()*.62)
+ }
+ }
+}
+// Progress runs from the widest branch to the exact center of the star.
+function helix(u){
+ const h=1-u,r=.365*h**.93,a=h*TAU*4.35+.5;
+ return [r*cos(a),h*1.003-.513,r*sin(a)]
+}
+for(let i=0;i<4400;i++){
+ const u=R(),[x,y,z]=helix(u),spread=(i%4?.006:.025)*(1-.8*u);
+ pts.push({x:x+noise()*spread,y:y+noise()*spread,z:z+noise()*spread,
+   d:3+R()*6,k:i%4?2:3,l:.55+R()*.4,p:R()*TAU,ribbon:u})
+}
+for(let i=0;i<220;i++){
+ let h=Math.sqrt(R());add(.012+h*.323,R()*TAU,h*.93-.444,12+R()*22,i%5?6:5,1)
+}
+for(let i=0;i<2300;i++)add(.08+R()**2*.61,R()*TAU,.555+noise()*.012,2+R()*7,i%3?1:3,R()*.68);
+// Loose stellar dust under the branches
+for(let n=0;n<900;n++)add(.35+noise()*.17,R()*TAU,.56+noise()*.026,3+R()*8,2,R()*.55);
+// Each point drifts from its own location in the star field.
+for(const o of pts){
+ o.sx=rand()*1.16;o.sy=rand()*1.14;o.sz=rand()*1.45;
+ o.land=1.03+.77*clamp(.56-o.y,0,1)+1.18*R();
+}
+const cosmos=Array.from({length:1250},()=>[R(),R(),R(),R()*TAU]);
+const crown=[];
+function vertex(j){const r=j%2?.023:.052;return [r*sin(j*PI/5),-r*cos(j*PI/5)]}
+for(let j=0;j<10;j++){
+ const [ax,ay]=vertex(j),[bx,by]=vertex(j+1);
+ for(let n=0;n<21;n++){
+   const q=R(),r=.95+noise()*.13;
+   crown.push([r*(ax+(bx-ax)*q),r*(ay+(by-ay)*q),R()*TAU])
+ }
+}
+let flakes=Array.from({length:310},()=>[R(),R(),R(),R()*TAU]);
+let yaw=0,pitch=.13,zoom=1,target=1,auto=true,snow=true,turn=0,time=0,waves=[],last=0;
+
+let introStart=null;
+function smooth(x){x=clamp(x,0,1);return x*x*(3-2*x)}
+function skipIntro(){introStart=-10000}
+$('replay').onclick=()=>{$('reset').click();introStart=null};
+function frame(ms){
+ introStart??=ms;
+ const t=max(0,(ms-introStart)/1000),opening=t<3;
+ const ribbonTime=t-1.5,riseDuration=1.25,topTime=ribbonTime-riseDuration,rise=clamp(ribbonTime/riseDuration,0,1);
+ const tip=rise*(.74+.26*rise),charge=smooth(topTime/.54),star=smooth((topTime-.48)/.52);
+ const trail=smooth(ribbonTime/.045)*(1-smooth(topTime/.23));
+  let dt=min(.045,(ms-last)/1000);last=ms;time+=dt;
+ zoom+=(target-zoom)*(1-exp(-9*dt));if(!hands.size){yaw+=dt*(turn+(auto?.19:0));turn*=exp(-4*dt)}
+ let s=S*zoom,ca=cos(yaw),sa=sin(yaw),cp=cos(pitch),sp=sin(pitch);
+ c.globalAlpha=1;c.fillStyle='black';c.fillRect(0,0,W,H);c.globalCompositeOperation='lighter';
+ dot(X,Y,s*1.6,0,.127);dot(X,Y+s*.42,s*.96,1,.095);
+ const mist=1-smooth(t/3),fine=1-smooth((t-.55)/1.85);
+ for(const [u,v,z,p] of cosmos){
+   dot(u*W+z*7*sin(time*.13+p),v*H+z*4*cos(time*.15+p),2+z**4*(6-4*fine),p<2?4:p<4?2:3,(.23+.36*mist)*(.72+.28*sin(time+p*3)))
+ }
+ if(snow)for(let [u,v,z,p] of flakes){
+ let x=u*W+18*sin(time*.48+p),y=((v*H+time*(6+z*z*30))%(H+20))-10;
+ dot(x,y,3+z**4*(14-12*fine),p<.24?5:p<3?2:3,(1-.88*mist)*(.42+.29*sin(time*1.5+p*8)))}
+ waves=waves.filter(w=>time-w.t<1.15);
+ for(let o of pts){
+ if(o.ribbon!==undefined&&o.ribbon>=tip)continue;
+ let b=o.z*ca+o.x*sa,depth=b*cp-o.y*sp,vx=o.x*ca-o.z*sa,vy=o.y*cp+b*sp,fade=1;
+ if(o.ribbon!==undefined){
+   const behind=tip-o.ribbon;
+   fade=(1+trail*2.1*exp(-behind*22))*smooth(behind/.006+charge);
+ }
+ if(opening&&o.ribbon===undefined&&t<o.land){
+   const u=smooth(t/o.land),f=1-u,bow=4*u*f;
+   const dist=1-o.sz/2.5;
+   const ax=o.sx*W/s*dist,ay=o.sy*H/s*dist;
+   vx=u*vx+f*ax+bow*(.085*sin(o.p+t)-.17*ay);
+   vy=u*vy+f*ay+bow*(.062*cos(o.p+t)+.105*ax);
+   depth=u*depth+f*o.sz+.14*bow*sin(o.p);
+   fade=.54+.46*u+.25*bow;
+ }
+ let k=2.5/(2.5-depth),px=X+vx*s*k,py=Y+vy*s*k;
+ let light=0;
+ for(let w of waves){
+ let dx=px-w.x,dy=py-w.y,r=Math.sqrt(dx*dx+dy*dy)+1,t=time-w.t,f=(r/s-t*.88)*15;
+ if(Math.abs(f)<3){let m=exp(-f*f)*max(0,1-t);px+=dx/r*m*s*.06;py+=dy/r*m*s*.06;light+=m}}
+ let pulse=.69+.31*sin(time*(1.6+o.p*.42)+o.p*6),d=o.d*k*(s/620)**.74;
+ let alpha=fade*o.l*pulse*clamp(.7+depth*1.85,.18,1);
+ if(fine>0){
+   const grain=(2.6+1.65*(.5+.5*sin(o.p*7)))*clamp(k,.84,1.16)*clamp((s/620)**.35,.84,1.24);
+   d=d*(1-fine)+grain*fine;
+   alpha*=1+.46*fine;
+ }
+ if(o.k>=5){dot(px,py,d*1.6,0,alpha*.54*(1-fine));dot(px,py,d*.35,3,alpha*(1-fine));d*=1+.42*(1-fine)}
+ dot(px,py,d*(1+light),light>.3?3:o.k,alpha+light)
+ }
+ const sy=Y-.513*cp*s*2.5/(2.5-.513*sp);
+ if(trail>0){
+   for(let j=0;j<80;j++){
+     const u=tip-j*.00112;if(u<0)break;
+     const [x,y,z]=helix(u),b=z*ca+x*sa,k=2.5/(2.5-b*cp+y*sp);
+     const px=X+(x*ca-z*sa)*s*k,py=Y+(y*cp+b*sp)*s*k;
+     const q=1-j/80;
+     dot(px,py,s*.026*k*q,2,trail*q*.55);
+     if(!j){dot(px,py,s*.19*k,0,trail*.92);dot(px,py,s*.115*k,5,trail)}
+   }
+ }
+ if(topTime>=0){
+   const glow=charge*(1-star),pull=1-charge;
+   dot(X,sy,s*(.26+.15*charge),0,.88*charge);
+   dot(X,sy,s*(.17+.15*glow),5,.76*charge);
+   for(const [x,y,p] of crown){
+     const theta=p+charge*3.1,rad=pull*(.037+.068*p/TAU);
+     const dx=rad*cos(theta)+star*x,dy=rad*sin(theta)+star*y;
+     dot(X+dx*s,sy+dy*s,s*(.009+.004*star),2,(.6+.36*sin(time*3+p))*(.52*star+.48)*smooth(topTime/.19))
+   }
+ }
+ c.globalCompositeOperation='source-over';requestAnimationFrame(frame)
+}
+const hands=new Map();let start,dist;
+function gap(){let [a,b]=hands.values();return Math.hypot(a.x-b.x,a.y-b.y)||1}
+canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);hands.set(e.pointerId,e);start=hands.size===1?e:null;turn=0;if(hands.size===2)dist=gap()};
+canvas.onpointermove=e=>{
+ let old=hands.get(e.pointerId);if(!old)return;hands.set(e.pointerId,e);
+ if(hands.size===2){skipIntro();target=clamp(target*gap()/dist,.48,2.8);dist=gap();return}
+ if(start&&Math.hypot(e.x-start.x,e.y-start.y)<5)return;
+ skipIntro();start=null;let dx=(e.x-old.x)*5/S;yaw-=dx;turn=clamp(-dx*35,-4,4);pitch=clamp(pitch+(e.y-old.y)*3/S,-1.25,1.25)};
+canvas.onpointerup=e=>{hands.delete(e.pointerId);if(start){waves.push({x:e.x,y:e.y,t:time});softTap()}start=null};
+canvas.onpointercancel=e=>{hands.delete(e.pointerId);start=null};
+canvas.onwheel=e=>{skipIntro();e.preventDefault();target=clamp(target*exp(-e.deltaY*.001),.48,2.8)};
+function toggle(id,val){$(id).setAttribute('aria-pressed',val);return val}
+$('spin').onclick=()=>{auto=toggle('spin',!auto);turn=0};
+$('snow').onclick=()=>snow=toggle('snow',!snow);
+$('reset').onclick=()=>{skipIntro();pitch=.13;yaw=turn=0;target=1;waves=[]};
+$('gather').onclick=()=>$('replay').click();
+$('full').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();
+if(!document.fullscreenEnabled)$('full').hidden=true;
+onkeydown=e=>{if(e.code==='Space'&&e.target===document.body)$('gather').click()};
+// Silent Night • 6/8 • 24 measures, three music-box variations
+const openingPhrase=[[7,3],[9,1],[7,2],[4,6]];
+const middle=[[9,4],[9,2],[12,3],[11,1],[9,2],...openingPhrase];
+const melody=[...openingPhrase,...openingPhrase,
+ [14,4],[14,2],[11,6],[12,4],[12,2],[7,6],
+ ...middle,...middle,
+ [14,4],[14,2],[17,3],[14,1],[11,2],[12,6],[16,6],
+ [12,3],[7,1],[4,2],[7,3],[5,1],[2,2],[0,12]];
+const chords={C:[-24,-17,-12,-8],G:[-29,-22,-17,-13],F:[-19,-12,-7,-3]};
+const harmony='CCCCGGCCFFCCFFCCGGCCCGCC';
+const ctx=new AudioContext(),master=ctx.createGain();
+master.gain.value=.82;master.connect(ctx.destination);
+let music=true;
+function tone(freq,t,volume,duration){
+ for(let m of [1,2.01]){
+  let o=ctx.createOscillator(),g=ctx.createGain(),end=t+duration/(m===1?1:2);
+  o.frequency.value=freq*m;g.gain.setValueAtTime(0,t);
+  g.gain.linearRampToValueAtTime(volume/m**3,t+.016);
+  g.gain.exponentialRampToValueAtTime(.0001,end);
+  o.connect(g).connect(master);o.start(t);o.stop(end+.02);
+ }
+}
+let lastTap=-Infinity;
+function softTap(){
+ const now=performance.now();
+ if(now-lastTap<90)return;
+ lastTap=now;
+ try{navigator.vibrate?.(12)}catch{}
+ if(!music||ctx.state!=='running')return;
+ const t=ctx.currentTime,osc=ctx.createOscillator(),gain=ctx.createGain();
+ osc.type='sine';
+ osc.frequency.setValueAtTime(156,t);
+ osc.frequency.exponentialRampToValueAtTime(82,t+.052);
+ gain.gain.setValueAtTime(0,t);
+ gain.gain.linearRampToValueAtTime(.014,t+.006);
+ gain.gain.exponentialRampToValueAtTime(.0001,t+.058);
+ gain.gain.linearRampToValueAtTime(0,t+.064);
+ osc.connect(gain).connect(master);
+ osc.start(t);osc.stop(t+.065);
+}
+const score=[],beat=.37;
+let pos=0;
+function note(at,key,vol,len){score.push([at*beat,392*2**(key/12),vol,len])}
+for(let verse=0;verse<3;verse++){
+ const base=pos;
+ for(let [key,len] of melody){
+   note(pos,key,.064,2.15+len*.23);
+   if(verse===2)note(pos,key-12,.019,2.6);
+   pos+=len;
+ }
+ for(let bar=0;bar<24;bar++){
+   const chord=chords[harmony[bar]],at=base+bar*6;
+   note(at,chord[0],.031,3.7);
+   if(bar===23)continue;
+   const pattern=[[3,2],[5,1]];
+   if(verse===1)pattern.push([1,1],[2,2],[4,3]);
+   if(verse===2)pattern.push([2,1],[3,3]);
+   for(let [offset,index] of pattern)note(at+offset,chord[index],.014,2.3);
+ }
+ pos+=3;
+}
+score.sort((a,b)=>a[0]-b[0]);
+let cursor=0,epoch=ctx.currentTime+.035;
+function schedule(){
+ if(!music)return;
+ while(epoch+score[cursor][0]<ctx.currentTime+2){
+  const [at,f,v,d]=score[cursor++];
+  if(epoch+at>=ctx.currentTime-.1)tone(f,Math.max(ctx.currentTime,epoch+at),v,d);
+  if(cursor===score.length){cursor=0;epoch+=pos*beat}
+ }
+}
+function reflect(){
+ const audible=music&&ctx.state==='running';
+ toggle('sound',audible);
+ $('sound').title=audible?'暂停《平安夜》':'播放《平安夜》';
+ schedule()
+}
+function playMusic(){
+ if(!music)return;
+ if(ctx.state==='running'){reflect();return}
+ ctx.resume().then(reflect).catch(reflect)
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)playMusic()});
+window.addEventListener('pageshow',playMusic);
+ctx.onstatechange=reflect;
+$('sound').onclick=()=>{
+ if(music&&ctx.state==='running'){music=false;ctx.suspend().then(reflect)}
+ else{music=true;playMusic()}
+};
+for(const event of ['pointerdown','pointerup','touchend','keydown','click']){
+ document.addEventListener(event,e=>{
+   if(ctx.state!=='running'&&!$('sound').contains(e.target))playMusic()
+ },true)
+}
+setInterval(schedule,350);reflect();playMusic();
+requestAnimationFrame(frame);
+</script></html>
+
+
